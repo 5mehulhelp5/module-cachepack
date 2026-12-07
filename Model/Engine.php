@@ -34,6 +34,7 @@ use Storeframe\Cachepack\DB\FakeStatement;
  * passive (pages as without the module). Any Throwable inside pack code switches the pack off for the rest of the request.
  * Shop data (P3, P3c) is remembered only from responses the page cache in front of the shop may hold (HTML sent with a
  * public Cache-Control header) and served only to page types that are held; other requests get settings answers only.
+ * Only answers from tables with a forget signal of their own are remembered (signalled()).
  * Forgetting: Magento's own cache tags (X-Magento-Tags of the teaching pages, tags of the remembered rows, generic tags per
  * table), a config clean, and any cleaned cache type (which drops every pack).
  * Learning writes happen at the end of the request, only when something changed; nothing is kept between requests in memory.
@@ -655,7 +656,7 @@ final class Engine
         }
         // A page type the page cache does not hold (cart, checkout, account, cart data call) gets only settings answers:
         // shop data remembered on other pages has no signal that reaches such a page, so it is read from the database.
-        if (!$this->typeHeld && !self::settingsOnly($e[2])) {
+        if (!self::signalled($e[2]) || (!$this->typeHeld && !self::settingsOnly($e[2]))) {
             self::$st['db_real']++;
             return null;
         }
@@ -912,6 +913,21 @@ final class Engine
         self::$st['writes'][$what] = strlen($data);
     }
 
+    /**
+     * True when every table has a forget signal of its own: a cache tag Magento cleans whenever that table changes (see
+     * tagsFor). An answer from any other table (tax rates, URL rewrites, an extension's own tables) is never remembered: a
+     * change there cleans no tag, so nothing would tell the pack.
+     */
+    public static function signalled(array $tables): bool
+    {
+        foreach ($tables as $x) {
+            if (count(self::tagsFor([$x])) < 2) {
+                return false;
+            }
+        }
+        return (bool)$tables;
+    }
+
     /** tables whose every change cleans a generic cache tag (see tagsFor): attribute definitions, stores, settings, countries */
     public static function settingsOnly(array $tables): bool
     {
@@ -1137,7 +1153,7 @@ final class Engine
                 }
             }
             unset($pack);
-            if (!$held && !self::settingsOnly($tables)) {
+            if (!self::signalled($tables) || (!$held && !self::settingsOnly($tables))) {
                 continue;
             }
             if (isset($G['k'][$k]) || count($G['k']) < 3 * self::MAX_KEYS) {

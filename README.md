@@ -21,9 +21,11 @@ answer. On the next request it fetches them in one trip instead of hundreds.
 
 1. **It learns.** After a page was built a few times, the module knows what that page always asks.
 2. **It fetches in one go.** The cache entries and settings the page needs are read at the start.
-3. **It remembers only what is the same for everyone.** A database answer is kept, for at most one
-   hour, only after different visitors got the identical answer. Carts, customers, orders and
-   stock are never remembered.
+3. **It remembers only what is the same for everyone, and only what Magento reports changes for.**
+   A database answer is kept, for at most one hour, only after different visitors got the
+   identical answer, and only from tables whose changes Magento signals: products, categories,
+   attributes, content, settings and stores. Carts, customers, orders, stock, tax rates and any
+   extension's own tables are always read fresh.
 4. **It forgets when something changes.** A save in the admin, a reindex or a cache refresh sends
    the same signal Magento uses to clean its page cache. The module follows that signal.
 
@@ -37,15 +39,15 @@ mode:
 
 | Page | Without | With |
 |---|---|---|
-| Home | 231 ms | 145 ms |
-| Category | 376 ms | 225 ms |
-| Product | 380 ms | 205 ms |
-| Search | 390 ms | 246 ms |
-| Cart | 287 ms | 191 ms |
-| Checkout | 322 ms | 242 ms |
+| Home | 153 ms | 112 ms |
+| Category | 535 ms | 226 ms |
+| Product | 252 ms | 175 ms |
+| Search | 332 ms | 265 ms |
+| Cart | 153 ms | 133 ms |
+| Account | 127 ms | 113 ms |
 
-The gain depends on the theme and the extensions: with a different set the same pages gained
-between 9 and 49%. Pages that come from the page cache are not affected.
+The gain depends on the page, the theme and the extensions. Pages that come from the page cache
+are not affected.
 
 ## Requirements
 
@@ -86,9 +88,10 @@ price, a stock value, a content block and a setting in the admin, and read the l
 
 ## Limits
 
-- It is as fresh as the page cache in front of the shop, not fresher. An extension that shows
-  fast-changing data of its own on a cached page, without telling Magento when that data changes,
-  can leave an old answer in place for up to one hour.
+- It is as fresh as the page cache in front of the shop, not fresher.
+- An extension that writes straight into Magento's own product, category, attribute or content
+  tables, without the cache clean Magento does for such a change, can leave an old answer in place
+  for up to one hour. The page cache has the same blind spot.
 - The admin, the API, form posts and the command line are never touched.
 - Developer mode is not supported: the module stays passive there.
 

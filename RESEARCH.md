@@ -20,7 +20,7 @@ out of it works.
 | | Before | After |
 |---|---|---|
 | A page that PHP has to build | Some hundreds of small cache reads, the whole configuration, and 60 to 200 database queries, one after the other | One read of a learned pack at the start; the rest only for what is new or personal |
-| Server time of such a page | 165 to 510 ms | 15 to 50% less, depending on page, theme and extensions |
+| Server time of such a page | 165 to 510 ms | 10 to 55% less, depending on page, theme and extensions |
 | Ideas tested one by one | Keeping cache data in shared memory, a file cache, a long-lived PHP, building less | None was large enough alone on a healthy system |
 | What worked | | Taking the small repeated questions together, per page type: the page pack |
 | What it does not do | | Nothing for pages the page cache already answers, for the admin, or for the API |
@@ -37,7 +37,7 @@ The question never changed: how to make a page faster that PHP has to build. The
 | 4 | **A faster PHP**: engine settings, a custom compile step, PHP engines and pieces in Rust | 5 to 8% from settings, inside the noise; no part of Magento large enough to rewrite | Dropped |
 | 5 | **Read what Magento did itself**: finished and half-finished speed work upstream | Three features stop halfway: attribute caching, cache preloading, the configuration cache | Became the design of the pack |
 | 6 | **Small fixes, one by one**: repeated work removed, cache data kept in shared memory or in files | Each one small; together 36 to 72 ms on a test shop, with open correctness questions | A few shipped as separate patches |
-| 7 | **The page pack**: learn per page type what is always asked, read it in one trip | 15 to 50% less server time | This module |
+| 7 | **The page pack**: learn per page type what is always asked, read it in one trip | 10 to 55% less server time | This module |
 
 The lesson that runs through all of it: Magento's cost on such a page is not one slow thing. A profile shows about 150 places, none above 6% of the page, and about a quarter of the time is waiting for the database and the cache. Nothing that attacks one place can win much. What can win is to take away the hundreds of small round trips together, and to do it without keeping any object alive between requests.
 
@@ -273,6 +273,7 @@ Per page type (route and store view) the module keeps a few entries in the shop'
 
 Rules that keep it correct:
 
+- **Only tables with a forget signal.** An answer is remembered only when every table in the query belongs to a family whose changes clean a cache tag in Magento: attributes, stores and settings, countries, categories, products with their rules, stock status and reviews, content blocks and pages. Tax rates, URL rewrites, customer groups and every extension's own tables have no such signal and are read fresh.
 - **Never remembered:** cart, customer, order, session and stock tables, any query inside a transaction, any query with a time or random function, and a table that the same request wrote to.
 - **Evicted for good:** an answer that differed between two requests of the same page.
 - **Held and not held.** Only a response the page cache in front of the shop may hold (HTML, sent with a public Cache-Control header) teaches shop data. A page type that is not held (cart, checkout, account, private-content call) learns and is served settings answers only.
@@ -288,6 +289,7 @@ Rules that keep it correct:
 | A private-content call still remembered product rows with one extension set | It built a cacheable layout, which was taken as "held by the page cache" | Held is now read from what was sent: HTML with a public Cache-Control header |
 | A page fragment (menu) answered with an error with one extension set | The module asked every layout block for its cache tags; a block the fragment never draws failed hard there | Tags are read from the X-Magento-Tags header only; blocks are never asked |
 | A search page kept a product list after a product was disabled | The page that taught the answer no longer showed that product, so its tag was missing | A remembered answer also carries the tags of the products and categories whose rows it holds |
+| A product page kept a price worked out with the old tax rate after the rate was changed | Tax rates clean no cache tag when they change, so nothing told the pack | Only tables with a forget signal of their own are remembered. Cost: about a third of the gain on home, product and search pages, none on category pages |
 | Refreshing one cache type by hand left the packs in place | Only tags and configuration cleans were followed | Any cleaned cache type drops every pack |
 
 Method of the end-to-end test: about twenty kinds of change made through Magento's own interfaces (prices, group price, customer group, name, stock, status, category, content block, page, attribute label, setting, the same setting under parallel load, tax rate, cart rule, coupon, catalogue rule, customer data); after each one every page of four kinds of visitor is built with the module on and off and compared, and one sweep runs in check mode. Page fragments that Varnish fetches separately are part of the page list; the first version of the test left them out and missed the menu fault.

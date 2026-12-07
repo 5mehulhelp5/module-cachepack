@@ -3,6 +3,13 @@
     "description": "Faster uncached storefront pages for Magento 2 / Mage-OS: per page type, the cache entries, settings and repeated database answers a page needs are learned and read in one trip. Passive unless var/cachepack/enabled exists.",
     "type": "magento2-module",
     "license": "OSL-3.0",
+    "authors": [
+        {
+            "name": "Laurentius Judhianto",
+            "homepage": "https://www.storeframe.io",
+            "role": "Architect"
+        }
+    ],
     "require": {
         "php": "~8.2.0||~8.3.0||~8.4.0||~8.5.0",
         "ext-igbinary": "*",

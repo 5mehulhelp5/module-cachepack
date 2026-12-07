@@ -104,4 +104,4 @@ price, a stock value, a content block and a setting in the admin, and read the l
 
 Licence: OSL-3.0, see `LICENSE.txt`.
 
-Created and architected by **Laurentius Judhianto** at [StoreFrame](https://www.storeframe.io).
+Architected by **Laurentius Judhianto** at [StoreFrame](https://www.storeframe.io).

@@ -1,6 +1,6 @@
 # Cachepack
 
-Speeds up the Magento 2 and Mage-OS pages that full page cache and Varnish cannot: cart, checkout, account, signed-in customers and first visits. Learns what each page type needs and loads the shared data in one trip, instead of hundreds of small calls to Redis and the database. Works with Luma and Hyvä.
+Speeds up the Magento 2 and Mage-OS pages that Varnish cannot: cart, checkout, account, signed-in customers and first visits. Learns what each page type needs and loads the shared data in one trip, instead of hundreds of small calls to Redis and the database. Works with Luma and Hyvä.
 
 **Status: experimental.** Read "Limits" before use.
 

@@ -1,0 +1,38 @@
+<?xml version="1.0"?>
+<!--
+  Storeframe_Cachepack: four hooks through Magento's own extension points, no core file changed.
+  1. cache frontend decorator on the "default" frontend, added by an after-plugin on the frontend Factory (see the plugin
+     class for why not the Factory "decorators" argument): P1 learned cache-id list + the pack's own reads and writes
+  2. DB adapter preference (MysqlFactory creates the adapter through the object manager): P3 / P3c database answers
+  3. system config type preference: P2 settings subset
+  4. after-plugin on the cache type list: a cleaned cache type makes Cachepack forget everything
+  Hooks 1 to 3 are passive unless var/cachepack/enabled exists and the request is a storefront GET/HEAD web request.
+-->
+<config xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="urn:magento:framework:ObjectManager/etc/config.xsd">
+    <type name="Magento\Framework\App\Cache\Frontend\Factory">
+        <plugin name="storeframe_cachepack" type="Storeframe\Cachepack\Plugin\CacheFrontendFactory"/>
+    </type>
+    <type name="Magento\Framework\App\Cache\TypeListInterface">
+        <plugin name="storeframe_cachepack" type="Storeframe\Cachepack\Plugin\CacheTypeList"/>
+    </type>
+    <preference for="Magento\Framework\DB\Adapter\Pdo\Mysql" type="Storeframe\Cachepack\DB\Adapter\Mysql"/>
+    <preference for="Magento\Config\App\Config\Type\System" type="Storeframe\Cachepack\Config\SystemType"/>
+    <type name="Magento\Framework\Console\CommandListInterface">
+        <arguments>
+            <argument name="commands" xsi:type="array">
+                <item name="storeframe_cachepack_status" xsi:type="object">Storeframe\Cachepack\Console\Command\Status</item>
+                <item name="storeframe_cachepack_on" xsi:type="object">Storeframe\Cachepack\Console\Command\On</item>
+                <item name="storeframe_cachepack_off" xsi:type="object">Storeframe\Cachepack\Console\Command\Off</item>
+            </argument>
+        </arguments>
+    </type>
+    <virtualType name="Storeframe\Cachepack\Console\Command\Status" type="Storeframe\Cachepack\Console\Command\CachepackCommand">
+        <arguments><argument name="action" xsi:type="string">status</argument></arguments>
+    </virtualType>
+    <virtualType name="Storeframe\Cachepack\Console\Command\On" type="Storeframe\Cachepack\Console\Command\CachepackCommand">
+        <arguments><argument name="action" xsi:type="string">on</argument></arguments>
+    </virtualType>
+    <virtualType name="Storeframe\Cachepack\Console\Command\Off" type="Storeframe\Cachepack\Console\Command\CachepackCommand">
+        <arguments><argument name="action" xsi:type="string">off</argument></arguments>
+    </virtualType>
+</config>

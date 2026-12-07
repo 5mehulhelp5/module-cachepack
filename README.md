@@ -1,6 +1,6 @@
 # Cachepack
 
-Faster server-built storefront pages for a Magento 2 or Mage-OS shop.
+Faster uncached pages for Magento 2 and Mage-OS. Cuts the back-and-forth to Redis and the database by fetching what a page needs in one trip. Works with Luma and Hyvä.
 
 **Status: experimental.** Read "Limits" before use.
 

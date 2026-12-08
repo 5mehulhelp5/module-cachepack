@@ -1,6 +1,6 @@
 {
     "name": "storeframe/module-cachepack",
-    "description": "Profile-guided prefetching for Magento 2 and Mage-OS. Speeds up the pages Varnish cannot: cart, checkout, account, signed-in customers and first visits. Learns what each page type needs and loads it in one trip, instead of hundreds of small calls to Redis and the database. Works with Luma and Hyvä.",
+    "description": "Profile-guided prefetching for uncached page performance on Magento 2 and Mage-OS: cart, checkout, account, signed-in customers and first visits. Learns what each page type needs and loads it in one trip, instead of hundreds of small calls to Redis and the database. Works with Luma and Hyvä.",
     "type": "magento2-module",
     "license": "OSL-3.0",
     "authors": [

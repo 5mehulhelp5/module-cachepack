@@ -50,7 +50,7 @@ final class Engine
     public const MAX_TAGS = 300, MAX_ROW_TAGS = 200, MAX_CLEAN_TAGS = 100;
     public const TTL = 3600;
     public const DROP_AFTER = 3, MAX_IDS = 400, SAMPLE = 16, MIN_OBS = 4, MAX_KEYS = 800;
-    public const DIR = 'cachepack', ENABLED = 'enabled', VERIFY = 'verify', LOG = 'cachepack.log';
+    public const DIR = 'cachepack', ENABLED = 'enabled', ADMIN = 'admin', VERIFY = 'verify', LOG = 'cachepack.log';
 
     /** 0 undecided, 1 active, 2 passive (for the rest of this PHP request) */
     public static int $state = 0;
@@ -88,6 +88,8 @@ final class Engine
     private array $absent = [];       // parts missing at start: p3, p3g, p3c
     private array $born = [];         // unix time each pack (p2, p3, p3g, p3c) was first written: it ends TTL seconds later
     private bool $perUrl = true;      // per-URL parts only for URLs without a query string (a bounded set)
+    /** this request is an admin page and the admin switch (var/cachepack/admin) is on */
+    public static bool $adm = false;
     private ?string $want = null;     // store code asked for by cookie or parameter, as it was at the start of the request
     private $gen = false;             // clean stamp read at start
     private bool $genChecked = false, $noWrite = false;
@@ -164,9 +166,11 @@ final class Engine
                 } else {
                     $admin = strtolower(trim((string)$om->get(DeploymentConfig::class)->get('backend/frontName'), '/'));
                     $p = strtolower(self::requestPath());
-                    if ($admin === '' || $p === '/' . $admin || str_starts_with($p, '/' . $admin . '/')) {
+                    $isAdmin = $admin === '' || $p === '/' . $admin || str_starts_with($p, '/' . $admin . '/');
+                    if ($isAdmin && ($admin === '' || !is_file($sw . self::ADMIN))) {
                         $why = 'admin';
                     } else {
+                        self::$adm = $isAdmin;
                         $front = self::findFront($om->get(Pool::class)->get(Pool::DEFAULT_FRONTEND_ID));
                         if ($front === null) {
                             $why = 'frontend';
@@ -333,22 +337,29 @@ final class Engine
     {
         $t = hrtime(true);
         register_shutdown_function([self::class, 'shutdown']);
-        $this->scope = self::storeHint();
+        // the admin is one scope: its store parameter picks what is edited, not which shop answers
+        $this->scope = self::$adm ? 'adm' : self::storeHint();
         // kept now: Magento removes a store cookie it does not accept from $_COOKIE during the request
         $c = $_COOKIE['store'] ?? '';
         $g = $_GET['___store'] ?? '';
-        $this->want = (is_string($g) && $g !== '') ? $g : ((is_string($c) && $c !== '') ? $c : null);
-        $sid = $_COOKIE['PHPSESSID'] ?? '';
+        $this->want = self::$adm ? null : ((is_string($g) && $g !== '') ? $g : ((is_string($c) && $c !== '') ? $c : null));
+        $sid = $_COOKIE[self::$adm ? 'admin' : 'PHPSESSID'] ?? '';
         // a visitor is a session; requests without a session cookie all count as ONE visitor ("anon")
         $this->visitor = (is_string($sid) && $sid !== '') ? substr(hash('xxh128', 'v' . $sid), 0, 12) : 'anon';
         $uri = $_SERVER['REQUEST_URI'] ?? '/';
         $this->path = self::requestPath();
+        if (self::$adm) {
+            // admin addresses carry a secret key and record ids: the page type pointer is kept per
+            // front name/route/controller/action, a set as small as the admin's own list of screens
+            $clean = (string)preg_replace('#/key/[0-9a-f]+#i', '', $this->path);
+            $this->path = '/' . implode('/', array_slice(array_values(array_filter(explode('/', $clean), 'strlen')), 0, 4));
+        }
         parse_str((string)parse_url($uri, PHP_URL_QUERY), $q);
         ksort($q);
         $this->url = $this->path . '?' . http_build_query($q);
         // A URL with a query string (filters, paging, search, tracking parameters) gets no parts of its own: that set has
         // no end, and anyone can add to it. Such a request still uses the parts of its page type and store.
-        $this->perUrl = $q === [];
+        $this->perUrl = !self::$adm && $q === [];
         // trip 1: pointer (path -> type), the clean stamp and the per-URL parts
         $ids = ['ptr' => $this->id('PTR', $this->path), 'gen' => self::GEN];
         if ($this->perUrl) {
@@ -992,10 +1003,13 @@ final class Engine
         }
     }
 
-    /** the request turned out not to be a storefront page (admin under a custom path, API or cron in a subfolder) */
+    /**
+     * The request turned out not to be what its path said: an admin under a custom path or domain, an API or cron entry
+     * point in a subfolder, or a storefront page under the admin's path.
+     */
     public static function areaSet(string $code): void
     {
-        if ($code !== 'frontend' && self::$state !== 2) {
+        if ($code !== (self::$adm ? 'adminhtml' : 'frontend') && self::$state !== 2) {
             self::off('area');
         }
     }
@@ -1033,7 +1047,7 @@ final class Engine
     {
         $om = ObjectManager::getInstance();
         try {
-            if ($om->get(\Magento\Framework\App\State::class)->getAreaCode() !== 'frontend') {
+            if ($om->get(\Magento\Framework\App\State::class)->getAreaCode() !== (self::$adm ? 'adminhtml' : 'frontend')) {
                 return null;
             }
         } catch (\Throwable $t) {
@@ -1042,6 +1056,11 @@ final class Engine
         $req = $om->get(\Magento\Framework\App\RequestInterface::class);
         $fan = method_exists($req, 'getFullActionName') ? (string)$req->getFullActionName() : '';
         if ($fan === '' || str_starts_with($fan, '_')) {
+            return null;
+        }
+        // Whoever is not signed in gets the sign-in screen under any admin address. Nothing is learned from it, so
+        // made-up addresses cannot create packs.
+        if (self::$adm && (str_starts_with($fan, 'adminhtml_auth_') || !isset($_COOKIE['admin']))) {
             return null;
         }
         return $fan . '|' . $om->get(\Magento\Store\Model\StoreManagerInterface::class)->getStore()->getCode();

@@ -23,7 +23,7 @@ out of it works.
 | Server time of such a page | 165 to 510 ms | 10 to 55% less, depending on page, theme and extensions |
 | Ideas tested one by one | Keeping cache data in shared memory, a file cache, a long-lived PHP, building less | None was large enough alone on a healthy system |
 | What worked | | Taking the small repeated questions together, per page type: the page pack |
-| What it does not do | | Nothing for pages the page cache already answers, for the admin, or for the API |
+| What it does not do | | Nothing for pages the page cache already answers, or for the API. Admin pages only with their own switch |
 
 ## The road, in one table
 
@@ -295,6 +295,8 @@ Rules that keep it correct:
 | A search page kept a product list after a product was disabled | The page that taught the answer no longer showed that product, so its tag was missing | A remembered answer also carries the tags of the products and categories whose rows it holds |
 | A product page kept a price worked out with the old tax rate after the rate was changed | Tax rates clean no cache tag when they change, so nothing told the pack | Only tables with a forget signal of their own are remembered. Cost: about a third of the gain on home, product and search pages, none on category pages |
 | Refreshing one cache type by hand left the packs in place | Only tags and configuration cleans were followed | Any cleaned cache type drops every pack |
+
+**Admin pages.** With its own switch (off by default) the module also serves admin pages. The page type is the route, controller and action; the visitor is the admin session; nothing is learned without a signed-in session. No admin answer is held by a page cache, so only the cache id list, the settings subset and the country list apply. Tested on a Mage-OS 4.1 shop with few extensions, with a temporary admin: check mode over ten screens found no difference; ten screens were 2 to 20 percent faster (dashboard 221 to 177 ms, order grid data 184 to 150 ms, product edit 663 to 650 ms); a changed attribute label, attribute group name, store view name and a setting saved through the admin form showed at once with the module on, the same as off; an admin with a sales-only role got the same refusals with the module on and off; made-up admin addresses without a session created no entries. Not tested: an admin with many extensions, several admins working at once over hours, and an admin under its own domain or a custom path (there the module stays passive).
 
 A later review read the module against the Mage-OS source and the published engineering guidelines, without running it. It found faults the end-to-end test had not triggered:
 

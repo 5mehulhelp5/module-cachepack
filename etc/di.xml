@@ -28,6 +28,8 @@
                 <item name="storeframe_cachepack_status" xsi:type="object">Storeframe\Cachepack\Console\Command\Status</item>
                 <item name="storeframe_cachepack_on" xsi:type="object">Storeframe\Cachepack\Console\Command\On</item>
                 <item name="storeframe_cachepack_off" xsi:type="object">Storeframe\Cachepack\Console\Command\Off</item>
+                <item name="storeframe_cachepack_admin_on" xsi:type="object">Storeframe\Cachepack\Console\Command\AdminOn</item>
+                <item name="storeframe_cachepack_admin_off" xsi:type="object">Storeframe\Cachepack\Console\Command\AdminOff</item>
             </argument>
         </arguments>
     </type>
@@ -39,5 +41,11 @@
     </virtualType>
     <virtualType name="Storeframe\Cachepack\Console\Command\Off" type="Storeframe\Cachepack\Console\Command\CachepackCommand">
         <arguments><argument name="action" xsi:type="string">off</argument></arguments>
+    </virtualType>
+    <virtualType name="Storeframe\Cachepack\Console\Command\AdminOn" type="Storeframe\Cachepack\Console\Command\CachepackCommand">
+        <arguments><argument name="action" xsi:type="string">admin-on</argument></arguments>
+    </virtualType>
+    <virtualType name="Storeframe\Cachepack\Console\Command\AdminOff" type="Storeframe\Cachepack\Console\Command\CachepackCommand">
+        <arguments><argument name="action" xsi:type="string">admin-off</argument></arguments>
     </virtualType>
 </config>

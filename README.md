@@ -2,7 +2,7 @@
 
 Profile-guided prefetching for uncached page performance on Magento 2 and Mage-OS, storefront and admin: cart, checkout, account, signed-in customers, first visits and the admin panel. Learns what each page type needs and loads it in one trip, instead of hundreds of small cache and database calls. Works with Luma and Hyvä.
 
-**Status: experimental.** Read "Limits" before use. The storefront part is released. The admin part is in development and not in a release yet.
+**Status: experimental.** Read "Limits" before use. Admin pages are served only with their own switch, which is off by default.
 
 ## The problem
 
@@ -86,6 +86,24 @@ request.
 | `bin/magento cachepack:status` | says whether the module is on and whether it can work on this shop |
 | `bin/magento cachepack:on` | switches it on (creates the switch file `var/cachepack/enabled`) |
 | `bin/magento cachepack:off` | switches it off and cleans everything the module remembered |
+| `bin/magento cachepack:admin-on` | also speeds up admin pages (creates `var/cachepack/admin`; needs `cachepack:on`) |
+| `bin/magento cachepack:admin-off` | stops touching admin pages |
+
+## Admin pages
+
+No admin page comes from a page cache, so every one of them is built by PHP. With the admin switch
+on, the module does for an admin screen what it does for a storefront page: it learns which cache
+entries and settings that screen always asks for and fetches them in one trip. Only the two parts
+that know nothing about what is on the screen are used there. Database answers are not remembered
+for admin pages, apart from the country list.
+
+- A screen is recognised by its route, controller and action, not by its address: addresses carry
+  a secret key and record ids.
+- Nothing is learned from a request that is not signed in.
+- Saves are form posts, which the module never touches. The save cleans Magento's cache as always,
+  and the module forgets with it.
+- Measured on a test shop with few extensions: admin pages 2 to 20 percent faster (dashboard, order
+  and customer grids most, product edit least).
 
 ## Check mode
 
@@ -100,7 +118,9 @@ price, a stock value, a content block and a setting in the admin, and read the l
 - An extension that writes straight into Magento's own product, category, attribute or content
   tables, without the cache clean Magento does for such a change, can leave an old answer in place
   for up to one hour. The page cache has the same blind spot.
-- The admin, the API, form posts and the command line are never touched.
+- The API, form posts and the command line are never touched. Admin pages are touched only after
+  `cachepack:admin-on`, and only when the admin is reached under its configured path on the shop's
+  own domain.
 - An address with a query string (filters, paging, search) gets the answers shared by its page type
   only, not answers of its own. "Not found" pages are not sped up.
 - The module replaces two core classes by preference (the database adapter and the system

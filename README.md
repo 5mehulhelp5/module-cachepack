@@ -1,6 +1,6 @@
 # Cachepack
 
-Speeds up the Magento 2 and Mage-OS pages that Varnish cannot: cart, checkout, account, signed-in customers and first visits. Learns what each page type needs and loads the shared data in one trip, instead of hundreds of small calls to Redis and the database. Works with Luma and Hyvä.
+Profile-guided prefetching for Magento 2 and Mage-OS. Speeds up the pages Varnish cannot: cart, checkout, account, signed-in customers and first visits. Learns what each page type needs and loads it in one trip, instead of hundreds of small calls to Redis and the database. Works with Luma and Hyvä.
 
 **Status: experimental.** Read "Limits" before use.
 
@@ -18,6 +18,12 @@ which store, which menu.
 
 Cachepack learns, per kind of page, which of those questions always come and always get the same
 answer. On the next request it fetches them in one trip instead of hundreds.
+
+The technical name is **profile-guided prefetching**. It is the idea behind profile-guided
+optimization in compilers (watch real runs, then optimize for what really happens), applied to data
+instead of code. The profile is not written by hand and not built in: the module learns it live
+from real traffic, corrects it on every request and drops it when Magento cleans its cache. A wrong
+or missing profile costs speed, never correctness: the page fetches what is missing the normal way.
 
 1. **It learns.** After a page was built a few times, the module knows what that page always asks.
 2. **It fetches in one go.** The cache entries and settings the page needs are read at the start.

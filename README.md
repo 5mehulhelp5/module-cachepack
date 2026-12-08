@@ -28,14 +28,20 @@ or missing profile costs speed, never correctness: the page fetches what is miss
 
 1. **It learns.** After a page was built a few times, the module knows what that page always asks.
 2. **It fetches in one go.** The cache entries and settings the page needs are read at the start.
-3. **It remembers only what is the same for everyone, and only what Magento reports changes for.**
-   A database answer is kept, for at most one hour, only after different visitors got the
-   identical answer, and only from tables whose changes Magento signals: products, categories,
-   attributes, content and stores. Carts, customers, orders, stock, tax rates, currency rates and
-   any extension's own tables are always read fresh.
-4. **It forgets when something changes.** A save in the admin, a reindex or a cache refresh sends
+3. **It forgets when something changes.** A save in the admin, a reindex or a cache refresh sends
    the same signal Magento uses to clean its page cache and to purge Varnish. The module follows
    that signal, and a page that was being built while the signal came writes nothing back.
+
+These parts know nothing about products, prices or any other content. They only see which cache
+entries and settings a page asks for, so a new extension or a changed theme cannot confuse them:
+the profile simply relearns.
+
+There is one optional part on top, off by default: **database answers** (`cachepack:answers-on`).
+With it, a database answer is also kept, for at most one hour, but only after different visitors
+got the identical answer, and only from Magento's own tables whose changes Magento signals:
+products, categories, attributes, content and stores. Carts, customers, orders, stock, tax rates,
+currency rates and any extension's own tables are always read fresh. This part works from a fixed
+list of tables and rules, so it is the one to leave off when in doubt. See "Limits".
 
 The module adds no database table and changes no core file. It does nothing until it is switched
 on, and if anything goes wrong inside it, the page is built the normal way.
@@ -88,14 +94,15 @@ request.
 | `bin/magento cachepack:off` | switches it off and cleans everything the module remembered |
 | `bin/magento cachepack:admin-on` | also speeds up admin pages (creates `var/cachepack/admin`; needs `cachepack:on`) |
 | `bin/magento cachepack:admin-off` | stops touching admin pages |
+| `bin/magento cachepack:answers-on` | also remembers database answers (creates `var/cachepack/answers`; needs `cachepack:on`) |
+| `bin/magento cachepack:answers-off` | stops remembering database answers |
 
 ## Admin pages
 
 No admin page comes from a page cache, so every one of them is built by PHP. With the admin switch
 on, the module does for an admin screen what it does for a storefront page: it learns which cache
-entries and settings that screen always asks for and fetches them in one trip. Only the two parts
-that know nothing about what is on the screen are used there. Database answers are not remembered
-for admin pages, apart from the country list.
+entries and settings that screen always asks for and fetches them in one trip. Database answers are not
+remembered for admin pages, apart from the country list when that switch is on.
 
 - A screen is recognised by its route, controller and action, not by its address: addresses carry
   a secret key and record ids.
@@ -115,7 +122,7 @@ price, a stock value, a content block and a setting in the admin, and read the l
 ## Limits
 
 - It is as fresh as the page cache in front of the shop, not fresher.
-- An extension that writes straight into Magento's own product, category, attribute or content
+- With database answers on: an extension that writes straight into Magento's own product, category, attribute or content
   tables, without the cache clean Magento does for such a change, can leave an old answer in place
   for up to one hour. The page cache has the same blind spot.
 - The API, form posts and the command line are never touched. Admin pages are touched only after

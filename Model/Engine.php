@@ -50,7 +50,7 @@ final class Engine
     public const MAX_TAGS = 300, MAX_ROW_TAGS = 200, MAX_CLEAN_TAGS = 100;
     public const TTL = 3600;
     public const DROP_AFTER = 3, MAX_IDS = 400, SAMPLE = 16, MIN_OBS = 4, MAX_KEYS = 800;
-    public const DIR = 'cachepack', ENABLED = 'enabled', ADMIN = 'admin', VERIFY = 'verify', LOG = 'cachepack.log';
+    public const DIR = 'cachepack', ENABLED = 'enabled', ADMIN = 'admin', ANSWERS = 'answers', VERIFY = 'verify', LOG = 'cachepack.log';
 
     /** 0 undecided, 1 active, 2 passive (for the rest of this PHP request) */
     public static int $state = 0;
@@ -90,6 +90,8 @@ final class Engine
     private bool $perUrl = true;      // per-URL parts only for URLs without a query string (a bounded set)
     /** this request is an admin page and the admin switch (var/cachepack/admin) is on */
     public static bool $adm = false;
+    /** database answers are remembered and served only with their own switch (var/cachepack/answers) */
+    private bool $answers = false;
     private ?string $want = null;     // store code asked for by cookie or parameter, as it was at the start of the request
     private $gen = false;             // clean stamp read at start
     private bool $genChecked = false, $noWrite = false;
@@ -181,6 +183,7 @@ final class Engine
                                 $why = 'backend';
                             } else {
                                 $e->verify = is_file($sw . self::VERIFY);
+                                $e->answers = is_file($sw . self::ANSWERS);
                                 self::$i = $e;
                                 self::$front = $front;
                                 self::$state = 1;
@@ -400,7 +403,7 @@ final class Engine
         self::$st['rebuild'] = (int)$gone;
         self::$st['capture'] = (int)$this->capture;
         self::$st['verify'] = (int)$this->verify;
-        Mysql::$on = true;
+        Mysql::$on = $this->answers;
         // trip 3: P1 cache values
         if ($this->list && !empty($this->list['a'])) {
             self::$st['listed'] = count($this->list['a']);

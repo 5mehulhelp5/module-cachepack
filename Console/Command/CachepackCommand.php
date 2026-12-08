@@ -12,11 +12,13 @@ use Symfony\Component\Console\Input\InputInterface;
 use Symfony\Component\Console\Output\OutputInterface;
 
 /**
- * cachepack:status, cachepack:on, cachepack:off, cachepack:admin-on, cachepack:admin-off (one class, registered five times in etc/di.xml)
+ * cachepack:status, cachepack:on, cachepack:off, cachepack:admin-on, cachepack:admin-off, cachepack:answers-on, cachepack:answers-off
+ * (one class, registered once per command in etc/di.xml)
  *  status shows the switch files and whether the module can work
  *  on     creates var/cachepack/enabled (the pack works from the next request)
  *  off    removes it and cleans the pack's own cache tag CACHEPACK
  *  admin-on / admin-off  create or remove var/cachepack/admin: admin pages are served only while both switches are on
+ *  answers-on / answers-off  create or remove var/cachepack/answers: database answers are remembered only with it
  */
 class CachepackCommand extends Command
 {
@@ -36,6 +38,8 @@ class CachepackCommand extends Command
             'off' => 'Cachepack: switches the module off and cleans what it remembered',
             'admin-on' => 'Cachepack: also speeds up admin pages (creates var/cachepack/admin; needs cachepack:on)',
             'admin-off' => 'Cachepack: stops touching admin pages',
+            'answers-on' => 'Cachepack: also remembers database answers of Magento\'s own tables (creates var/cachepack/answers; needs cachepack:on)',
+            'answers-off' => 'Cachepack: stops remembering database answers',
         ];
         $this->setName('cachepack:' . $this->action)->setDescription($about[$this->action] ?? 'Cachepack');
     }
@@ -68,8 +72,11 @@ class CachepackCommand extends Command
                 return 0;
             case 'admin-on':
             case 'admin-off':
-                $adm = $dir . '/' . Engine::ADMIN;
-                if ($this->action === 'admin-on') {
+            case 'answers-on':
+            case 'answers-off':
+                [$part, $do] = explode('-', $this->action);
+                $adm = $dir . '/' . ($part === 'admin' ? Engine::ADMIN : Engine::ANSWERS);
+                if ($do === 'on') {
                     if ((!is_dir($dir) && !mkdir($dir, 0770, true) && !is_dir($dir)) || !touch($adm)) {
                         $output->writeln('<error>cannot create ' . $adm . '</error>');
                         return 1;
@@ -79,11 +86,12 @@ class CachepackCommand extends Command
                     return 1;
                 }
                 $this->pool->get(Pool::DEFAULT_FRONTEND_ID)->clean(CacheConstants::CLEANING_MODE_MATCHING_TAG, [Engine::TAG]);
-                $output->writeln('Cachepack for admin pages ' . ($this->action === 'admin-on' ? 'on' : 'off') . ' (' . $adm . ')'
-                    . ($this->action === 'admin-on' && !is_file($on) ? '; the main switch is off, run cachepack:on' : ''));
+                $output->writeln('Cachepack ' . ($part === 'admin' ? 'for admin pages ' : 'database answers ') . $do . ' (' . $adm . ')'
+                    . ($do === 'on' && !is_file($on) ? '; the main switch is off, run cachepack:on' : ''));
                 return 0;
             case 'status':
                 $output->writeln('switch: ' . (is_file($on) ? 'on' : 'off') . ' (' . $on . ')');
+                $output->writeln('database answers: ' . (is_file($dir . '/' . Engine::ANSWERS) ? 'on' : 'off') . ' (' . $dir . '/' . Engine::ANSWERS . ')');
                 $output->writeln('admin pages: ' . (is_file($dir . '/' . Engine::ADMIN) ? 'on' : 'off') . ' (' . $dir . '/' . Engine::ADMIN . ')');
                 $output->writeln('verify: ' . (is_file($dir . '/' . Engine::VERIFY) ? 'on' : 'off') . ' (' . $dir . '/' . Engine::VERIFY . ')');
                 $output->writeln('igbinary: ' . (extension_loaded('igbinary') ? 'loaded' : 'MISSING (pack stays passive)'));

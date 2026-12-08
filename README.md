@@ -1,8 +1,8 @@
 # Cachepack
 
-Profile-guided prefetching for uncached page performance on Magento 2 and Mage-OS: cart, checkout, account, signed-in customers and first visits. Learns what each page type needs and loads it in one trip, instead of hundreds of small calls to Redis and the database. Works with Luma and Hyvä.
+Profile-guided prefetching for uncached page performance on Magento 2 and Mage-OS, storefront and admin: cart, checkout, account, signed-in customers, first visits and the admin panel. Learns what each page type needs and loads it in one trip, instead of hundreds of small cache and database calls. Works with Luma and Hyvä.
 
-**Status: experimental.** Read "Limits" before use.
+**Status: experimental.** Read "Limits" before use. The storefront part is released. The admin part is in development and not in a release yet.
 
 ## The problem
 

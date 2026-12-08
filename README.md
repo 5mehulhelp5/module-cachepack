@@ -48,17 +48,23 @@ on, and if anything goes wrong inside it, the page is built the normal way.
 
 ## What it brings
 
-Server time of a page that PHP builds, for a signed-in customer, measured on a shop in production
-mode:
+Server time of a page that PHP builds, for a signed-in customer, measured on a shop with many
+extensions in production mode (median of 15 interleaved rounds):
 
-| Page | Without | With |
-|---|---|---|
-| Home | 153 ms | 112 ms |
-| Category | 535 ms | 226 ms |
-| Product | 252 ms | 175 ms |
-| Search | 332 ms | 265 ms |
-| Cart | 153 ms | 133 ms |
-| Account | 127 ms | 113 ms |
+| Page | Without | With (default) | With database answers on |
+|---|---|---|---|
+| Home | 240 ms | 174 ms | 150 ms |
+| Category | 330 ms | 300 ms | 266 ms |
+| Product | 372 ms | 328 ms | 253 ms |
+| Search | 390 ms | 294 ms | 323 ms |
+| Cart | 276 ms | 230 ms | 204 ms |
+| Checkout | 297 ms | 242 ms | 225 ms |
+| Account | 208 ms | 170 ms | 161 ms |
+
+By default, pages lost 6 to 29 percent of their server time. Database answers add about ten points
+on home, category and product pages and nothing on search, cart and account pages (differences of a
+few points between the last two columns are noise). On a shop with few extensions the default gave
+6 to 15 percent and database answers added 0 to 4 points.
 
 The gain depends on the page, the theme and the extensions. Pages that come from the page cache
 are not affected.
@@ -109,8 +115,9 @@ remembered for admin pages, apart from the country list when that switch is on.
 - Nothing is learned from a request that is not signed in.
 - Saves are form posts, which the module never touches. The save cleans Magento's cache as always,
   and the module forgets with it.
-- Measured on a test shop with few extensions: admin pages 2 to 20 percent faster (dashboard, order
-  and customer grids most, product edit least).
+- Measured: admin screens 8 to 31 percent faster on a shop with many extensions (product grid data
+  653 to 452 ms, settings page 257 to 184 ms, product edit 605 to 544 ms), and 2 to 20 percent on a
+  shop with few.
 
 ## Check mode
 

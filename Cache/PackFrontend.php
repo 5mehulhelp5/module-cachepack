@@ -59,7 +59,11 @@ class PackFrontend extends Bare
         if (Engine::$state === 1 && Engine::$front === $this) {
             Engine::$i->forgetAll();
         }
-        return parent::clean($mode, $tags);
+        $result = parent::clean($mode, $tags);
+        // every clean of the default cache, in any area and also while the engine is passive, moves the clean stamp:
+        // a request that started before it must not write back what it read
+        Engine::bump($this->_getFrontend());
+        return $result;
     }
 
     public function getBackend()

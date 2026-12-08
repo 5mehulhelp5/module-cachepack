@@ -45,6 +45,9 @@ final class Engine
     /** packs holding settings or store data: cleaned with Magento's config (System::clean(), CONFIG cache type) */
     public const TAG_CFG = 'CACHEPACK_CFG';
     public const ID_PREFIX = 'CACHEPACK_';
+    /** changed on every clean of the default cache frontend: a request that sees it change writes nothing (see blocked()) */
+    public const GEN = 'CACHEPACK_GEN';
+    public const MAX_TAGS = 300, MAX_ROW_TAGS = 200, MAX_CLEAN_TAGS = 100;
     public const TTL = 3600;
     public const DROP_AFTER = 3, MAX_IDS = 400, SAMPLE = 16, MIN_OBS = 4, MAX_KEYS = 800;
     public const DIR = 'cachepack', ENABLED = 'enabled', VERIFY = 'verify', LOG = 'cachepack.log';
@@ -67,7 +70,7 @@ final class Engine
     private array $raw = [], $map = [], $hit = [], $askedMissing = [], $missing = [];
     private ?array $list = null;
     // pack state
-    private string $scope = '';       // host | store hint: every pack id is inside it
+    private string $scope = '';       // store hint: every pack id is inside it
     private string $url = '';
     private string $path = '';
     private ?string $type = null;     // type read from the pointer at start
@@ -83,6 +86,11 @@ final class Engine
     private bool $served = false;
     private bool $typeHeld = false;   // this page type's responses are held by the page cache (learned; false once seen otherwise)
     private array $absent = [];       // parts missing at start: p3, p3g, p3c
+    private array $born = [];         // unix time each pack (p2, p3, p3g, p3c) was first written: it ends TTL seconds later
+    private bool $perUrl = true;      // per-URL parts only for URLs without a query string (a bounded set)
+    private ?string $want = null;     // store code asked for by cookie or parameter, as it was at the start of the request
+    private $gen = false;             // clean stamp read at start
+    private bool $genChecked = false, $noWrite = false;
 
     private function __construct(FrontendInterface $inner)
     {
@@ -215,6 +223,22 @@ final class Engine
         if (self::$i !== null) {
             self::$i->raw = [];
             self::$i->map = [];
+            self::$i->obs = [];
+            self::$i->db = self::$i->dbc = self::$i->dbg = [];
+            self::$i->cfg = null;
+            self::$i->cfgMiss = [];
+        }
+    }
+
+    /** a log line from any state (also while passive: admin, command line, cron) */
+    private static function logAny(string $line): void
+    {
+        try {
+            $f = (self::$i !== null && self::$i->logFile !== '') ? self::$i->logFile
+                : ObjectManager::getInstance()->get(DirectoryList::class)->getPath(DirectoryList::LOG) . '/' . self::LOG;
+            self::writeLog($f, $line);
+        } catch (\Throwable $e) {
+            // no log directory: nothing more can be done here
         }
     }
 
@@ -309,8 +333,11 @@ final class Engine
     {
         $t = hrtime(true);
         register_shutdown_function([self::class, 'shutdown']);
-        $host = strtolower((string)($_SERVER['HTTP_HOST'] ?? ''));
-        $this->scope = $host . '|' . self::storeHint();
+        $this->scope = self::storeHint();
+        // kept now: Magento removes a store cookie it does not accept from $_COOKIE during the request
+        $c = $_COOKIE['store'] ?? '';
+        $g = $_GET['___store'] ?? '';
+        $this->want = (is_string($g) && $g !== '') ? $g : ((is_string($c) && $c !== '') ? $c : null);
         $sid = $_COOKIE['PHPSESSID'] ?? '';
         // a visitor is a session; requests without a session cookie all count as ONE visitor ("anon")
         $this->visitor = (is_string($sid) && $sid !== '') ? substr(hash('xxh128', 'v' . $sid), 0, 12) : 'anon';
@@ -319,13 +346,22 @@ final class Engine
         parse_str((string)parse_url($uri, PHP_URL_QUERY), $q);
         ksort($q);
         $this->url = $this->path . '?' . http_build_query($q);
-        // trip 1: pointer (path -> type) and the per-URL parts
-        $r = $this->fetchMany(['ptr' => $this->id('PTR', $this->path), 'p3c' => $this->id('P3C', $this->url), 'l3c' => $this->id('L3C', $this->url)]);
+        // A URL with a query string (filters, paging, search, tracking parameters) gets no parts of its own: that set has
+        // no end, and anyone can add to it. Such a request still uses the parts of its page type and store.
+        $this->perUrl = $q === [];
+        // trip 1: pointer (path -> type), the clean stamp and the per-URL parts
+        $ids = ['ptr' => $this->id('PTR', $this->path), 'gen' => self::GEN];
+        if ($this->perUrl) {
+            $ids += ['p3c' => $this->id('P3C', $this->url), 'l3c' => $this->id('L3C', $this->url)];
+        }
+        $r = $this->fetchMany($ids);
+        $this->gen = $r['gen'];
         $this->type = is_string($r['ptr']) ? $r['ptr'] : null;
         self::$st['type_start'] = (string)$this->type;
-        $this->dbc = $this->dec($r['p3c']) ?? [];
-        $this->l3c = $this->dec($r['l3c']);
-        $this->absent['p3c'] = $r['p3c'] === false;
+        $x = $this->perUrl ? $this->unpack('p3c', $r['p3c']) : [];
+        $this->dbc = $x ?? [];
+        $this->l3c = $this->perUrl ? $this->dec($r['l3c']) : null;
+        $this->absent['p3c'] = $x === null;
         // trip 2: the type's parts
         if ($this->type !== null) {
             $store = self::storeOf($this->type);
@@ -333,17 +369,19 @@ final class Engine
                 'p3' => $this->id('P3', $this->type), 'l3' => $this->id('L3', $this->type),
                 'p3g' => $this->id('P3G', $store), 'lg' => $this->id('LG', $store)]);
             $this->list = $this->dec($r['p1']);
-            $this->cfg = $this->decCfg($r['p2']);
-            $this->db = $this->dec($r['p3']) ?? [];
+            $this->cfg = $this->unpack('p2', $r['p2']);
+            $x = $this->unpack('p3', $r['p3']);
+            $this->db = $x ?? [];
+            $this->absent['p3'] = $x === null;
             $this->l3 = $this->dec($r['l3']);
-            $this->dbg = $this->dec($r['p3g']) ?? [];
+            $x = $this->unpack('p3g', $r['p3g']);
+            $this->dbg = $x ?? [];
+            $this->absent['p3g'] = $x === null;
             $this->lg = $this->dec($r['lg']);
-            $this->absent['p3'] = $r['p3'] === false;
-            $this->absent['p3g'] = $r['p3g'] === false;
         }
         $this->typeHeld = ($this->l3['_h'] ?? 0) === 1;
         $n = $this->l3['_n'] ?? 0;
-        $nc = $this->l3c['_n'] ?? 0;
+        $nc = $this->perUrl ? ($this->l3c['_n'] ?? 0) : self::MIN_OBS;
         // a pack that existed (learning record says so) but is gone was cleaned by a tag or expired: rebuild it now
         $gone = (($this->l3['_p'] ?? 0) && ($this->absent['p3'] ?? false)) || (($this->lg['_p'] ?? 0) && ($this->absent['p3g'] ?? false))
             || (($this->l3c['_p'] ?? 0) && $this->absent['p3c']);
@@ -384,6 +422,38 @@ final class Engine
         $plain = ObjectManager::getInstance()->get(\Magento\Framework\Encryption\Encryptor::class)->decrypt($s);
         $v = @unserialize($plain, ['allowed_classes' => false]);
         return is_array($v) ? $v : null;
+    }
+
+    /**
+     * A stored pack (p2 is encrypted) without its birth stamp, or null when it is missing, has no stamp (written by an
+     * older version) or is older than TTL. The stamp is set at the first write and never renewed, so nothing in a pack
+     * outlives TTL, however often the pack is rewritten.
+     */
+    private function unpack(string $part, $raw): ?array
+    {
+        $this->born[$part] = 0;
+        $v = $part === 'p2' ? $this->decCfg($raw) : $this->dec($raw);
+        if ($v === null) {
+            return null;
+        }
+        $b = (int)($v['_b'] ?? 0);
+        unset($v['_b']);
+        if ($b <= 0 || $b + self::TTL <= time()) {
+            return null;
+        }
+        $this->born[$part] = $b;
+        return $v;
+    }
+
+    /** [birth stamp, seconds left] for a pack that is about to be written */
+    private function life(string $part): array
+    {
+        $now = time();
+        $b = (int)($this->born[$part] ?? 0);
+        if ($b <= 0 || $b + self::TTL <= $now) {
+            $b = $this->born[$part] = $now;
+        }
+        return [$b, max(1, $b + self::TTL - $now)];
     }
 
     private function fetchMany(array $ids): array
@@ -568,14 +638,14 @@ final class Engine
         return array_keys($t);
     }
 
-    private static function key(string $sql, array $bind): ?string
+    private static function key(Mysql $a, string $sql, array $bind): ?string
     {
         foreach ($bind as $v) {
             if (!is_scalar($v) && $v !== null) {
                 return null;
             }
         }
-        return hash('xxh128', $sql . "\0" . serialize($bind));
+        return hash('xxh128', $a->cachepackConn() . "\0" . $sql . "\0" . serialize($bind));
     }
 
     /** the adapter's query() while the pack is active */
@@ -636,7 +706,7 @@ final class Engine
         if ($this->capture || $this->dbStop || $a->getTransactionLevel() > 0) {
             return null;
         }
-        $k = self::key($sql, $bind);
+        $k = self::key($a, $sql, $bind);
         if ($k === null) {
             return null;
         }
@@ -697,7 +767,12 @@ final class Engine
                 $ok = false;
             }
         }
-        $k = $ok ? self::key($sql, $bind) : null;
+        // only what could ever be remembered is read into memory: tables with a forget signal, and on a page type known
+        // not to be held by the page cache only settings tables
+        if ($ok && (!self::signalled($tables) || (($this->l3['_h'] ?? 1) === 0 && !self::settingsOnly($tables)))) {
+            $ok = false;
+        }
+        $k = $ok ? self::key($a, $sql, $bind) : null;
         if ($k === null) {
             self::$st['db_ineligible']++;
             return $result;
@@ -794,7 +869,9 @@ final class Engine
                 $t[] = 'cms_b';
             } elseif (str_starts_with($x, 'cms_page')) {
                 $t[] = 'cms_p';
-            } elseif (str_starts_with($x, 'directory_') || $x === 'core_config_data') {
+            } elseif (str_starts_with($x, 'directory_country')) {
+                // countries and regions change with a setup run only. Currency rates (directory_currency_rate) are saved
+                // without any cache clean and core_config_data rows can hold secrets: both are never remembered
                 $t[] = 'config_scopes';
                 $t[] = 'CONFIG';
                 $t[] = self::TAG_CFG;
@@ -852,9 +929,74 @@ final class Engine
             ObjectManager::getInstance()->get(Pool::class)->get(Pool::DEFAULT_FRONTEND_ID)
                 ->clean(\Magento\Framework\Cache\CacheConstants::CLEANING_MODE_MATCHING_ANY_TAG, [self::TAG_CFG]);
         } catch (\Throwable $t) {
-            if (self::$i !== null) {
-                self::fail($t);
+            self::cleanFailed($t);
+        }
+        if (self::$i !== null) {
+            // the rest of this request reads settings the normal way (its own pack writes are blocked by the clean stamp)
+            self::$i->cfg = null;
+            self::$i->cfgMiss = [];
+            self::$i->dbStop = true;
+        }
+    }
+
+    private static function cleanFailed(\Throwable $t): void
+    {
+        if (self::$i !== null) {
+            self::fail($t);
+        } else {
+            self::logAny('error clean failed ' . get_class($t) . ' at ' . basename($t->getFile()) . ':' . $t->getLine());
+        }
+    }
+
+    /**
+     * Magento announced changed entities (event clean_cache_by_tags, the one that purges Varnish): packs carrying one of
+     * these tags go, exactly when the pages go. Core's own handler cleans inside the block and collection cache types
+     * only, which never reaches a pack; saves of models without cache tags of their own (reviews) rely on this.
+     */
+    public static function tagsCleaned(array $tags): void
+    {
+        try {
+            $om = ObjectManager::getInstance();
+            // never switched on: there are no packs (cachepack:off cleans them), so a save costs nothing extra
+            if (!$tags || !is_file($om->get(DirectoryList::class)->getPath(DirectoryList::VAR_DIR) . '/' . self::DIR . '/' . self::ENABLED)) {
+                return;
             }
+            $f = self::findFront($om->get(Pool::class)->get(Pool::DEFAULT_FRONTEND_ID));
+            if ($f === null) {
+                return;
+            }
+            $in = $f->inner();
+            if (count($tags) > self::MAX_CLEAN_TAGS) {
+                $in->clean(\Magento\Framework\Cache\CacheConstants::CLEANING_MODE_MATCHING_TAG, [self::TAG]);
+            } else {
+                foreach ($tags as $t) {
+                    $in->clean(\Magento\Framework\Cache\CacheConstants::CLEANING_MODE_MATCHING_TAG, [(string)$t, self::TAG]);
+                }
+            }
+            self::bump($in);
+            if (self::$i !== null) {
+                self::$i->dbStop = true;
+            }
+        } catch (\Throwable $t) {
+            self::cleanFailed($t);
+        }
+    }
+
+    /** a new clean stamp; called after every clean of the default cache frontend, in any area */
+    public static function bump(FrontendInterface $inner): void
+    {
+        try {
+            $inner->save(bin2hex(random_bytes(8)), self::GEN, [], 86400);
+        } catch (\Throwable $t) {
+            self::cleanFailed($t);
+        }
+    }
+
+    /** the request turned out not to be a storefront page (admin under a custom path, API or cron in a subfolder) */
+    public static function areaSet(string $code): void
+    {
+        if ($code !== 'frontend' && self::$state !== 2) {
+            self::off('area');
         }
     }
 
@@ -865,9 +1007,7 @@ final class Engine
             ObjectManager::getInstance()->get(Pool::class)->get(Pool::DEFAULT_FRONTEND_ID)
                 ->clean(\Magento\Framework\Cache\CacheConstants::CLEANING_MODE_MATCHING_ANY_TAG, [self::TAG]);
         } catch (\Throwable $t) {
-            if (self::$i !== null) {
-                self::fail($t);
-            }
+            self::cleanFailed($t);
         }
     }
 
@@ -907,9 +1047,26 @@ final class Engine
         return $fan . '|' . $om->get(\Magento\Store\Model\StoreManagerInterface::class)->getStore()->getCode();
     }
 
-    private function put(string $id, string $data, array $tags, string $what): void
+    /**
+     * True when the default cache was cleaned since this request started (checked once, at the first write). Then
+     * nothing is written: what this request read may be older than that clean, and writing it would put it back.
+     */
+    private function blocked(): bool
     {
-        $this->inner->save($data, $id, $tags, self::TTL);
+        if (!$this->genChecked) {
+            $this->genChecked = true;
+            $this->noWrite = $this->fetchMany(['g' => self::GEN])['g'] !== $this->gen;
+        }
+        return $this->noWrite;
+    }
+
+    private function put(string $id, string $data, array $tags, string $what, int $life = self::TTL): void
+    {
+        if ($this->blocked()) {
+            self::$st['writes']['blocked'] = 1;
+            return;
+        }
+        $this->inner->save($data, $id, $tags, $life);
         self::$st['writes'][$what] = strlen($data);
     }
 
@@ -928,11 +1085,11 @@ final class Engine
         return (bool)$tables;
     }
 
-    /** tables whose every change cleans a generic cache tag (see tagsFor): attribute definitions, stores, settings, countries */
+    /** tables whose every change cleans a generic cache tag (see tagsFor): attribute definitions, stores, countries */
     public static function settingsOnly(array $tables): bool
     {
         foreach ($tables as $x) {
-            if (!preg_match('/^(eav_|catalog_eav_attribute$|store$|store_group$|store_website$|directory_|core_config_data$)/', $x)) {
+            if (!preg_match('/^(eav_|catalog_eav_attribute$|store$|store_group$|store_website$|directory_country)/', $x)) {
                 return false;
             }
         }
@@ -970,7 +1127,7 @@ final class Engine
     {
         foreach (headers_list() as $h) {
             if (stripos($h, 'X-Magento-Tags:') === 0) {
-                return array_slice(array_values(array_filter(array_map('trim', explode(',', substr($h, 15))))), 0, 300);
+                return array_values(array_filter(array_map('trim', explode(',', substr($h, 15)))));
             }
         }
         return [];
@@ -981,7 +1138,14 @@ final class Engine
         $code = http_response_code();
         $type = $this->typeNow();
         self::$st['type_end'] = (string)$type;
-        if ($type === null || ($code !== 200 && $code !== 404)) {
+        // learned from complete page answers only: a HEAD request has no body and is never held, a "not found" page
+        // exists under any path
+        if ($type === null || $code !== 200 || ($_SERVER['REQUEST_METHOD'] ?? '') !== 'GET') {
+            return;
+        }
+        // a store named by cookie or parameter that Magento did not follow (unknown or inactive code): nothing is stored
+        // under it, so made-up codes cannot create packs
+        if ($this->want !== null && $this->want !== self::storeOf($type)) {
             return;
         }
         if ($this->type !== $type) {
@@ -996,13 +1160,14 @@ final class Engine
         $this->learnP1($type);
         if ($this->cfgMiss || $this->type !== $type) {
             if ($this->type !== $type) {
-                $this->cfg = $this->decCfg($this->fetchMany(['x' => $this->id('P2', $type)])['x']);
+                $this->cfg = $this->unpack('p2', $this->fetchMany(['x' => $this->id('P2', $type)])['x']);
             }
             $new = ($this->cfg ?? []) + $this->cfgMiss;
             if ($new !== $this->cfg) {
                 $enc = ObjectManager::getInstance()->get(\Magento\Framework\Encryption\Encryptor::class);
-                $this->put($this->id('P2', $type), $enc->encryptWithFastestAvailableAlgorithm(serialize($new)),
-                    [self::TAG, self::TAG_CFG, 'config_scopes', 'CONFIG'], 'p2');
+                [$b, $life] = $this->life('p2');
+                $this->put($this->id('P2', $type), $enc->encryptWithFastestAvailableAlgorithm(serialize($new + ['_b' => $b])),
+                    [self::TAG, self::TAG_CFG, 'config_scopes', 'CONFIG'], 'p2', $life);
             }
         }
         if ($this->capture) {
@@ -1084,12 +1249,16 @@ final class Engine
     {
         $store = self::storeOf($type);
         if ($this->type !== $type) {
-            $this->db = $this->loadPart('P3', $type) ?? [];
-            $this->l3 = $this->loadPart('L3', $type);
-            $this->dbg = $this->loadPart('P3G', $store) ?? [];
-            $this->lg = $this->loadPart('LG', $store);
-            $this->absent['p3'] = $this->db === [];
-            $this->absent['p3g'] = $this->dbg === [];
+            $r = $this->fetchMany(['p3' => $this->id('P3', $type), 'l3' => $this->id('L3', $type),
+                'p3g' => $this->id('P3G', $store), 'lg' => $this->id('LG', $store)]);
+            $x = $this->unpack('p3', $r['p3']);
+            $this->db = $x ?? [];
+            $this->absent['p3'] = $x === null;
+            $this->l3 = $this->dec($r['l3']);
+            $x = $this->unpack('p3g', $r['p3g']);
+            $this->dbg = $x ?? [];
+            $this->absent['p3g'] = $x === null;
+            $this->lg = $this->dec($r['lg']);
         }
         $held = $this->heldByPageCache();
         $L = $this->l3 ?? ['_n' => 0, 'k' => []];
@@ -1111,11 +1280,18 @@ final class Engine
         // tells its pack that a product, price, stock or rule changed. On such a request only answers from settings tables
         // (cleaned by their own generic tags) are learned; shop data is read from the database every time.
         $ids = $this->identities();
-        $addT = function (array &$rec, int $cap) use ($ids): bool {
+        // No tag is ever left out silently. A page with more tags than a pack may carry, or a record whose tag list is
+        // full, teaches no shop data on this request (settings answers do not depend on page tags).
+        $teach = $held && count($ids) <= self::MAX_TAGS;
+        if (!$teach) {
+            $ids = [];
+        }
+        $addT = function (array &$rec, int $cap) use ($ids, &$teach): bool {
             $t = $rec['_t'] ?? [];
             $n = count($t);
             foreach ($ids as $x) {
-                if (count($t) >= $cap) {
+                if (!isset($t[$x]) && count($t) >= $cap) {
+                    $teach = false;
                     break;
                 }
                 $t[$x] = 1;
@@ -1153,7 +1329,11 @@ final class Engine
                 }
             }
             unset($pack);
-            if (!self::signalled($tables) || (!$held && !self::settingsOnly($tables))) {
+            if (!self::signalled($tables) || (!$teach && !self::settingsOnly($tables))) {
+                continue;
+            }
+            // an answer naming more products or categories than it can carry tags for is not remembered
+            if (count(self::rowTags($cols, $rows, $tables, self::MAX_ROW_TAGS + 1)) > self::MAX_ROW_TAGS) {
                 continue;
             }
             if (isset($G['k'][$k]) || count($G['k']) < 3 * self::MAX_KEYS) {
@@ -1180,7 +1360,7 @@ final class Engine
                     unset($dbc[$k]);
                     $chgc = true;
                 }
-            } else {
+            } elseif ($this->perUrl) {
                 if (isset($C['k'][$k]) || count($C['k']) < self::MAX_KEYS) {
                     $C['k'][$k] = self::seen($C['k'][$k] ?? null, $h, $this->visitor, $uh);
                 }
@@ -1200,9 +1380,7 @@ final class Engine
             $own = [];
             foreach ($pack as $e) {
                 $t = array_merge($t, self::tagsFor($e[2]));
-                if (count($own) < 1000) {
-                    $own += array_flip(self::rowTags($e[0], $e[1], $e[2]));
-                }
+                $own += array_flip(self::rowTags($e[0], $e[1], $e[2], self::MAX_ROW_TAGS));
             }
             return array_values(array_unique(array_merge($t, array_keys($own))));
         };
@@ -1215,14 +1393,20 @@ final class Engine
         $this->put($this->id('L3', $type), igbinary_serialize($L), [self::TAG], 'l3');
         $this->put($this->id('LG', $store), igbinary_serialize($G), [self::TAG], 'lg');
         if ($chg) {
-            $this->put($this->id('P3', $type), igbinary_serialize($db), array_values(array_unique(array_merge($tagsOf($db), array_keys($L['_t'] ?? [])))), 'p3');
+            [$b, $life] = $this->life('p3');
+            $this->put($this->id('P3', $type), igbinary_serialize($db + ['_b' => $b]), array_values(array_unique(array_merge($tagsOf($db), array_keys($L['_t'] ?? [])))), 'p3', $life);
         }
         if ($chgg) {
-            $this->put($this->id('P3G', $store), igbinary_serialize($dbg), array_values(array_unique(array_merge($tagsOf($dbg), array_keys($G['_t'] ?? [])))), 'p3g');
+            [$b, $life] = $this->life('p3g');
+            $this->put($this->id('P3G', $store), igbinary_serialize($dbg + ['_b' => $b]), array_values(array_unique(array_merge($tagsOf($dbg), array_keys($G['_t'] ?? [])))), 'p3g', $life);
+        }
+        if (!$this->perUrl) {
+            return;
         }
         $this->put($this->id('L3C', $this->url), igbinary_serialize($C), [self::TAG], 'l3c');
         if ($chgc) {
-            $this->put($this->id('P3C', $this->url), igbinary_serialize($dbc), array_values(array_unique(array_merge($tagsOf($dbc), $ids))), 'p3c');
+            [$b, $life] = $this->life('p3c');
+            $this->put($this->id('P3C', $this->url), igbinary_serialize($dbc + ['_b' => $b]), array_values(array_unique(array_merge($tagsOf($dbc), $ids))), 'p3c', $life);
         }
     }
 }

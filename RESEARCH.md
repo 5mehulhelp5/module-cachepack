@@ -273,11 +273,15 @@ Per page type (route and store view) the module keeps a few entries in the shop'
 
 Rules that keep it correct:
 
-- **Only tables with a forget signal.** An answer is remembered only when every table in the query belongs to a family whose changes clean a cache tag in Magento: attributes, stores and settings, countries, categories, products with their rules, stock status and reviews, content blocks and pages. Tax rates, URL rewrites, customer groups and every extension's own tables have no such signal and are read fresh.
+- **Only tables with a forget signal.** An answer is remembered only when every table in the query belongs to a family whose changes clean a cache tag in Magento: attributes, stores and settings, countries, categories, products with their rules, stock status and reviews, content blocks and pages. Tax rates, currency rates, URL rewrites, customer groups, rows of the configuration table and every extension's own tables have no such signal and are read fresh.
 - **Never remembered:** cart, customer, order, session and stock tables, any query inside a transaction, any query with a time or random function, and a table that the same request wrote to.
 - **Evicted for good:** an answer that differed between two requests of the same page.
 - **Held and not held.** Only a response the page cache in front of the shop may hold (HTML, sent with a public Cache-Control header) teaches shop data. A page type that is not held (cart, checkout, account, private-content call) learns and is served settings answers only.
-- **Forgetting follows Magento's own signals.** A remembered answer carries the `X-Magento-Tags` of the pages that taught it, the tags of the products and categories whose rows it holds, and a generic tag per table family. A configuration clean drops every pack with settings. Any cleaned cache type drops every pack.
+- **Forgetting follows Magento's own signals.** A remembered answer carries the `X-Magento-Tags` of the pages that taught it, the tags of the products and categories whose rows it holds, and a generic tag per table family. The module listens to the event that purges Varnish (`clean_cache_by_tags`) and drops every pack carrying one of the announced tags. A configuration clean drops every pack with settings. Any cleaned cache type drops every pack.
+- **Nothing is written back after a clean.** Every clean of the default cache moves a stamp. A request reads the stamp at its start and again before its first write; if it moved, the request writes nothing.
+- **One hour, counted from the first write.** A pack carries the time it was first written and ends one hour later, however often it was rewritten in between.
+- **No tag is left out.** A page with more tags than a pack can carry, and an answer naming more products than it can carry tags for, teach nothing.
+- **A bounded number of packs.** Parts per address exist only for addresses without a query string. A "not found" page, a HEAD request and a store code that Magento did not accept store nothing.
 - **Fail safe.** Any error inside the module switches it off for the rest of the request. Without the switch file, outside production mode, in a long-running PHP worker, without Redis below the default cache or without igbinary, the module is passive.
 - **Check mode** reads every answer the normal way as well and logs a difference by table and column name.
 
@@ -291,6 +295,22 @@ Rules that keep it correct:
 | A search page kept a product list after a product was disabled | The page that taught the answer no longer showed that product, so its tag was missing | A remembered answer also carries the tags of the products and categories whose rows it holds |
 | A product page kept a price worked out with the old tax rate after the rate was changed | Tax rates clean no cache tag when they change, so nothing told the pack | Only tables with a forget signal of their own are remembered. Cost: about a third of the gain on home, product and search pages, none on category pages |
 | Refreshing one cache type by hand left the packs in place | Only tags and configuration cleans were followed | Any cleaned cache type drops every pack |
+
+A later review read the module against the Mage-OS source and the published engineering guidelines, without running it. It found faults the end-to-end test had not triggered:
+
+| Fault found by reading the source | Cause | Change |
+|---|---|---|
+| An approved review could leave an old review count in a pack, and Varnish then stored the page built from it | Magento cleans entity tags inside the block and collection cache types only; a review has no cache tag of its own, so nothing reached the pack | The module follows the event that purges Varnish and drops packs by the same tags |
+| Currency rates were treated like settings | Rates are saved without any cache clean | Currency rates are never remembered |
+| A request in flight could write a pack back after it was cleaned | Packs were written at the end of the request from the copy read at its start | A clean stamp, read at the start and before the first write |
+| "At most one hour" was not enforced | Every rewrite of a pack renewed its lifetime | The lifetime counts from the first write |
+| Tag lists were cut at a limit without notice | Fixed caps on tags per page and per pack | Over the limit nothing is taught |
+| Admin under a custom path, and API or cron in a subfolder, were not recognised | The request was judged by its path alone | The engine goes passive as soon as Magento sets an area that is not the storefront |
+| Anyone could create packs without end | Pack ids used the host name, any store cookie and any query string, and "not found" pages were learned | See "A bounded number of packs" |
+| A HEAD request switched database answers off for its page type | A HEAD answer is never held by the page cache | HEAD requests teach nothing |
+| Rows of the configuration table could be remembered unencrypted | The table was treated as a settings table | Never remembered |
+| A failed clean left no trace when the engine was passive | The error was caught and dropped | It is logged |
+| The package could be installed on Magento 2.4.8 | Version ranges one release too wide | Requires the 2.4.9 framework line |
 
 Method of the end-to-end test: about twenty kinds of change made through Magento's own interfaces (prices, group price, customer group, name, stock, status, category, content block, page, attribute label, setting, the same setting under parallel load, tax rate, cart rule, coupon, catalogue rule, customer data); after each one every page of four kinds of visitor is built with the module on and off and compared, and one sweep runs in check mode. Page fragments that Varnish fetches separately are part of the page list; the first version of the test left them out and missed the menu fault.
 

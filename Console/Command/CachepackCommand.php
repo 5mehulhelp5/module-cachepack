@@ -47,6 +47,8 @@ class CachepackCommand extends Command
                     $output->writeln('<error>cannot create ' . $dir . '</error>');
                     return 1;
                 }
+                // nothing remembered before this moment may be used (a switch file removed by hand leaves packs behind)
+                $this->pool->get(Pool::DEFAULT_FRONTEND_ID)->clean(CacheConstants::CLEANING_MODE_MATCHING_TAG, [Engine::TAG]);
                 if (!touch($on)) {
                     $output->writeln('<error>cannot create ' . $on . '</error>');
                     return 1;
@@ -65,6 +67,14 @@ class CachepackCommand extends Command
                 $output->writeln('switch: ' . (is_file($on) ? 'on' : 'off') . ' (' . $on . ')');
                 $output->writeln('verify: ' . (is_file($dir . '/' . Engine::VERIFY) ? 'on' : 'off') . ' (' . $dir . '/' . Engine::VERIFY . ')');
                 $output->writeln('igbinary: ' . (extension_loaded('igbinary') ? 'loaded' : 'MISSING (pack stays passive)'));
+                // a class preference has one winner: another extension replacing the same class switches that part off silently
+                $om = \Magento\Framework\App\ObjectManager::getInstance();
+                $db = $om->get(\Magento\Framework\App\ResourceConnection::class)->getConnection();
+                $output->writeln('database hook: ' . ($db instanceof \Storeframe\Cachepack\DB\Adapter\Mysql ? 'in place' : 'REPLACED by ' . get_class($db) . ' (no database answers)'));
+                $cfg = $om->get(\Magento\Config\App\Config\Type\System::class);
+                $output->writeln('settings hook: ' . ($cfg instanceof \Storeframe\Cachepack\Config\SystemType ? 'in place' : 'REPLACED by ' . get_class($cfg) . ' (no settings subset, config saves not followed)'));
+                $front = $this->pool->get(Pool::DEFAULT_FRONTEND_ID);
+                $output->writeln('cache hook: ' . ($front instanceof \Storeframe\Cachepack\Cache\PackFrontend ? 'in place' : 'not outermost: ' . get_class($front)));
                 $output->writeln('log: ' . $this->dirs->getPath(DirectoryList::LOG) . '/' . Engine::LOG);
                 return 0;
         }

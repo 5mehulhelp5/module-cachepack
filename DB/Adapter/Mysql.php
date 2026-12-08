@@ -32,6 +32,14 @@ class Mysql extends \Magento\Framework\DB\Adapter\Pdo\Mysql
         return parent::query($sql, $bind);
     }
 
+    private ?string $cachepackConn = null;
+
+    /** which database this connection talks to: part of every remembered answer's key */
+    public function cachepackConn(): string
+    {
+        return $this->cachepackConn ??= (string)($this->_config['host'] ?? '') . '/' . (string)($this->_config['dbname'] ?? '');
+    }
+
     /** a query hook makes _prepareQuery() call out to other code: the pack then stays out of that statement */
     public function cachepackHasQueryHook(): bool
     {

@@ -24,10 +24,11 @@ answer. On the next request it fetches them in one trip instead of hundreds.
 3. **It remembers only what is the same for everyone, and only what Magento reports changes for.**
    A database answer is kept, for at most one hour, only after different visitors got the
    identical answer, and only from tables whose changes Magento signals: products, categories,
-   attributes, content, settings and stores. Carts, customers, orders, stock, tax rates and any
-   extension's own tables are always read fresh.
+   attributes, content and stores. Carts, customers, orders, stock, tax rates, currency rates and
+   any extension's own tables are always read fresh.
 4. **It forgets when something changes.** A save in the admin, a reindex or a cache refresh sends
-   the same signal Magento uses to clean its page cache. The module follows that signal.
+   the same signal Magento uses to clean its page cache and to purge Varnish. The module follows
+   that signal, and a page that was being built while the signal came writes nothing back.
 
 The module adds no database table and changes no core file. It does nothing until it is switched
 on, and if anything goes wrong inside it, the page is built the normal way.
@@ -51,9 +52,9 @@ are not affected.
 
 ## Requirements
 
-- Mage-OS 3.5 to 4.x, or Magento 2.4.9
-- PHP 8.2 to 8.5 with the `igbinary` extension, running as PHP-FPM
-- The default cache on Redis
+- Mage-OS 3.5 to 4.1, or Magento 2.4.9
+- PHP 8.3 to 8.5 with the `igbinary` extension, running as PHP-FPM
+- The default cache on Redis, with a memory limit and an eviction policy set
 - Production mode
 - Varnish as the page cache for the full effect
 
@@ -93,6 +94,13 @@ price, a stock value, a content block and a setting in the admin, and read the l
   tables, without the cache clean Magento does for such a change, can leave an old answer in place
   for up to one hour. The page cache has the same blind spot.
 - The admin, the API, form posts and the command line are never touched.
+- An address with a query string (filters, paging, search) gets the answers shared by its page type
+  only, not answers of its own. "Not found" pages are not sped up.
+- The module replaces two core classes by preference (the database adapter and the system
+  configuration type). If another extension replaces the same class, one of the two loses without
+  an error. `cachepack:status` shows whether each hook is in place.
+- It reaches into parts of Magento's cache adapter that are not public API, so it is tied to the
+  framework releases named in `composer.json`.
 - Developer mode is not supported: the module stays passive there.
 
 ## More

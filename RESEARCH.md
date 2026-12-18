@@ -394,7 +394,8 @@ On a Hyva shop with few extensions, cache entries and settings gave 6 to 15%, an
 
 **When it does nothing**
 - Outside production mode, without Redis under the default cache or without the igbinary extension,
-  in a long-running PHP worker, and without the switch file. These are the only conditions checked:
+  in FrankenPHP or another long-running worker that keeps static state (under Sleipnir it runs in
+  requests and stays passive in the master process), and without the switch file. These are the only conditions checked:
   Varnish, PHP-FPM and the Redis eviction policy are not. An `allkeys-*` policy can evict the tag
   lists, and a pack whose tag list was evicted misses its clean; use `noeviction`, a `volatile-*`
   policy or a Redis of its own for the cache.
@@ -549,5 +550,5 @@ nothing.
 | A wrong answer | One request in 50 checked; three differences in a day switch that part off | The check bounds how long a wrong answer lives in a pack (at most one hour); a page the page cache stored from it keeps it longer. It does not make one impossible. A page with little traffic is rarely checked |
 | Other extensions | Plugins, one observer, one constructor argument: no class preference, no core file, no table. Any error and the page is built normally | Speed with Magento's standard, uncompiled plugin code; a complete first install on a new server |
 | The admin | Check mode clean on two shops; role refusals unchanged | Several admins working for hours. An admin under a path other than the one in env.php is not served |
-| Where it runs | Production mode, PHP-FPM, Redis with igbinary; in developer or default mode or a long-running worker it stays passive | Developer and default mode and a long-running PHP worker: passive by design, not proven unworkable. With Magento's built-in page cache it runs, but caches only results from settings tables; not measured |
+| Where it runs | Production mode, PHP-FPM, Redis with igbinary; in developer or default mode or a long-running worker it stays passive. Sleipnir (PHP Swoole): runs since 0.2.10, because Sleipnir restores static state and runs shutdown functions per request; measured: see the Sleipnir section (to follow) | Developer and default mode and a long-running PHP worker that keeps static state: passive by design, not proven unworkable. With Magento's built-in page cache it runs, but caches only results from settings tables; not measured |
 | The numbers | Interleaved rounds, module on and off | A week of real traffic. The numbers quoted from other authors in Part 3 |

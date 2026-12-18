@@ -135,7 +135,8 @@ are not affected.
 
 - Magento 2.4.9, or Mage-OS on the same framework line (`magento/framework` 103.0.9, such as Mage-OS 4.1).
   Magento 2.4.8 and the releases built on it are not supported.
-- PHP 8.3 to 8.5 with the `igbinary` extension, running as PHP-FPM
+- PHP 8.3 to 8.5 with the `igbinary` extension, running as PHP-FPM, or under Sleipnir (PHP Swoole),
+  which restores static state after each request
 - The default cache on Redis, with a memory limit and the eviction policy `noeviction` or a
   `volatile-*` one, or a Redis of its own for the cache. An `allkeys-*` policy can evict the tag
   lists, and a pack whose tag list was evicted is not dropped when Magento cleans that tag
@@ -143,8 +144,9 @@ are not affected.
 - Varnish as the page cache for the full effect
 
 The module checks the `igbinary` extension, production mode, the switch file, Redis under the
-default cache (Symfony's Redis adapter) and that PHP is not running as a long-lived worker. Where
-one of these is missing it stays passive. Varnish, PHP-FPM and the Redis memory limit and eviction
+default cache (Symfony's Redis adapter) and that PHP is not running as a long-lived worker that keeps
+static state. Where one of these is missing it stays passive. Under Sleipnir it runs in requests and
+stays passive in the master process. Varnish, PHP-FPM and the Redis memory limit and eviction
 policy are not checked.
 
 ## Install

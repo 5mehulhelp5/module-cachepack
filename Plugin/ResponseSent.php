@@ -15,9 +15,10 @@ class ResponseSent
 {
     public function afterSendResponse(Http $subject, $result)
     {
-        if (\defined('SLEIPNIR')) {
-            Engine::$sent = true;
+        if (!\defined('SLEIPNIR')) {
+            return $result;
         }
+        Engine::$sent = true;
         return $result;
     }
 }

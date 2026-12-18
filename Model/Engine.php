@@ -29,9 +29,10 @@ use Storeframe\Cachepack\DB\FakeStatement;
  *  P3c query cache: results per URL (class c)
  *
  * Active only when var/cachepack/enabled exists, in production mode, for storefront GET/HEAD web requests in normal PHP
- * or a Sleipnir request (Sleipnir restores statics and runs shutdown functions per request), with igbinary loaded and the
- * Symfony Redis adapter below the default frontend. Passive in FrankenPHP / Opengento worker mode and in Sleipnir's
- * master process. Anything else: passive (pages as without the module). Any Throwable inside pack code switches the pack off for the rest of the request.
+ * or a Sleipnir request (Sleipnir restores statics and runs shutdown functions per request), with igbinary loaded and
+ * the Symfony Redis adapter below the default frontend. Passive in FrankenPHP / Opengento worker mode and in Sleipnir's
+ * master process. Anything else: passive (pages as without the module). Any Throwable inside pack code switches the
+ * pack off for the rest of the request.
  * Shop data (P3, P3c) is remembered only from responses the page cache in front of the shop may hold (HTML sent with a
  * public Cache-Control header) and served only to page types that are held; other requests get cached results from settings tables only.
  * Only results from tables with a forget signal of their own are remembered (signalled()).
@@ -1162,6 +1163,9 @@ final class Engine
      */
     public static function areaSet(string $code): void
     {
+        if (\defined('SLEIPNIR') && self::sleipnirReason($_SERVER) === 'idle') {
+            return;
+        }
         if ($code !== (self::$adm ? 'adminhtml' : 'frontend') && self::$state !== 2) {
             self::off('area');
         }
@@ -1269,6 +1273,20 @@ final class Engine
     }
 
     /**
+     * Sleipnir runs a failed request's shutdown functions before its error page sets a status, so the status still
+     * reads 200 there. Only a response Magento sent (it always sets Content-Type) is learned from.
+     */
+    public static function responseSent(array $headers): bool
+    {
+        foreach ($headers as $h) {
+            if (stripos($h, 'Content-Type:') === 0) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
      * true when the page cache in front of the shop (Varnish) may hold this response: a GET answered as HTML with the
      * "public" Cache-Control header, which is what Magento sends for exactly those pages and what Varnish acts on.
      * With Magento's built-in page cache the shop itself answers "no-store", so nothing counts as held there and only
@@ -1313,6 +1331,9 @@ final class Engine
         // learned from complete page answers only: a HEAD request has no body and is never held, a "not found" page
         // exists under any path
         if ($type === null || $code !== 200 || ($_SERVER['REQUEST_METHOD'] ?? '') !== 'GET') {
+            return;
+        }
+        if (\defined('SLEIPNIR') && !self::responseSent(headers_list())) {
             return;
         }
         // a store named by cookie or parameter that Magento did not follow (unknown or inactive code): nothing is stored

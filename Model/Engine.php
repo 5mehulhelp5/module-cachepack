@@ -76,6 +76,8 @@ final class Engine
     /** counters of this request; read by test rigs only, never sent or logged by the module */
     public static array $st = [];
     public static string $why = '';
+    /** under Sleipnir: Magento sent this request's response (Plugin\ResponseSent); false on a failed request */
+    public static bool $sent = false;
 
     private FrontendInterface $inner;
     private ?object $pool = null;
@@ -1273,20 +1275,6 @@ final class Engine
     }
 
     /**
-     * Sleipnir runs a failed request's shutdown functions before its error page sets a status, so the status still
-     * reads 200 there. Only a response Magento sent (it always sets Content-Type) is learned from.
-     */
-    public static function responseSent(array $headers): bool
-    {
-        foreach ($headers as $h) {
-            if (stripos($h, 'Content-Type:') === 0) {
-                return true;
-            }
-        }
-        return false;
-    }
-
-    /**
      * true when the page cache in front of the shop (Varnish) may hold this response: a GET answered as HTML with the
      * "public" Cache-Control header, which is what Magento sends for exactly those pages and what Varnish acts on.
      * With Magento's built-in page cache the shop itself answers "no-store", so nothing counts as held there and only
@@ -1304,6 +1292,10 @@ final class Engine
             } elseif (stripos($h, 'Content-Type:') === 0) {
                 $ct = strtolower($h);
             }
+        }
+        if (\defined('SLEIPNIR') && $ct === '') {
+            // Magento sets no Content-Type for HTML; PHP adds its default when Sleipnir sends the headers, after this
+            $ct = 'content-type: ' . strtolower((string)ini_get('default_mimetype'));
         }
         return str_contains($ct, 'text/html') && str_contains($cc, 'public');
     }
@@ -1333,7 +1325,7 @@ final class Engine
         if ($type === null || $code !== 200 || ($_SERVER['REQUEST_METHOD'] ?? '') !== 'GET') {
             return;
         }
-        if (\defined('SLEIPNIR') && !self::responseSent(headers_list())) {
+        if (\defined('SLEIPNIR') && !self::$sent) {
             return;
         }
         // a store named by cookie or parameter that Magento did not follow (unknown or inactive code): nothing is stored

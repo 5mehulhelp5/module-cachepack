@@ -11,6 +11,8 @@
   4. after-plugin on the cache type list: a cleaned cache type makes Cachepack forget everything
   5. after-plugin on the application state: once the area is known and is not the storefront, the engine goes passive
   6. observer on clean_cache_by_tags (etc/events.xml): packs go with the entity tags Magento announces, like Varnish pages
+  7. after-plugin on the HTTP response's sendResponse(): under Sleipnir only, marks that the response was sent (a
+     failed request there still reads status 200 when the engine learns); does nothing under PHP-FPM
   Hooks 1 to 3 are passive unless var/cachepack/enabled exists and the request is a GET/HEAD web request for a
   storefront page or for the admin under its env.php path (var/cachepack/admin-off leaves the admin alone).
 -->
@@ -25,6 +27,9 @@
     </type>
     <type name="Magento\Framework\App\State">
         <plugin name="storeframe_cachepack" type="Storeframe\Cachepack\Plugin\AppState"/>
+    </type>
+    <type name="Magento\Framework\App\Response\Http">
+        <plugin name="storeframe_cachepack" type="Storeframe\Cachepack\Plugin\ResponseSent"/>
     </type>
     <type name="Magento\Framework\DB\Adapter\Pdo\Mysql">
         <plugin name="storeframe_cachepack" type="Storeframe\Cachepack\Plugin\DbQuery"/>

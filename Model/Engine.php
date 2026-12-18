@@ -28,9 +28,10 @@ use Storeframe\Cachepack\DB\FakeStatement;
  *  P3  query cache: results identical for every request of the page type (class b) or of every page type of the store (class a)
  *  P3c query cache: results per URL (class c)
  *
- * Active only when var/cachepack/enabled exists, in production mode, for storefront GET/HEAD web requests in normal
- * (non-worker) PHP mode, with igbinary loaded and the Symfony Redis adapter below the default frontend. Anything else:
- * passive (pages as without the module). Any Throwable inside pack code switches the pack off for the rest of the request.
+ * Active only when var/cachepack/enabled exists, in production mode, for storefront GET/HEAD web requests in normal PHP
+ * or a Sleipnir request (Sleipnir restores statics and runs shutdown functions per request), with igbinary loaded and the
+ * Symfony Redis adapter below the default frontend. Passive in FrankenPHP / Opengento worker mode and in Sleipnir's
+ * master process. Anything else: passive (pages as without the module). Any Throwable inside pack code switches the pack off for the rest of the request.
  * Shop data (P3, P3c) is remembered only from responses the page cache in front of the shop may hold (HTML sent with a
  * public Cache-Control header) and served only to page types that are held; other requests get cached results from settings tables only.
  * Only results from tables with a forget signal of their own are remembered (signalled()).
@@ -133,6 +134,9 @@ final class Engine
     /** the reason to stay passive that needs no object, or '' */
     private static function quickReason(): string
     {
+        if (\defined('SLEIPNIR') && (PHP_SAPI === 'cli' || PHP_SAPI === 'phpdbg')) {
+            return self::sleipnirReason($_SERVER);
+        }
         if (PHP_SAPI === 'cli' || PHP_SAPI === 'phpdbg') {
             return 'cli';
         }
@@ -164,9 +168,42 @@ final class Engine
         return $p === '' ? '/' : $p;
     }
 
+    /**
+     * The reason to stay passive inside Sleipnir (PHP_SAPI is cli there), from its request's $_SERVER, or ''.
+     * 'idle' outside a request: the master boots Magento before it takes the snapshot every request starts from,
+     * so nothing may be decided there.
+     */
+    public static function sleipnirReason(array $server): string
+    {
+        $m = (string)($server['REQUEST_METHOD'] ?? '');
+        if ($m === '') {
+            return 'idle';
+        }
+        if ($m !== 'GET' && $m !== 'HEAD') {
+            return 'method';
+        }
+        $p = (string)strtok((string)($server['REQUEST_URI'] ?? '/'), '?');
+        if (str_starts_with($p, '/index.php')) {
+            $p = substr($p, 10);
+        }
+        $p = strtolower($p === '' ? '/' : $p);
+        foreach (['/rest/', '/soap/', '/graphql'] as $x) {
+            if (str_starts_with($p . '/', $x)) {
+                return 'api';
+            }
+        }
+        if (!extension_loaded('igbinary')) {
+            return 'igbinary';
+        }
+        return '';
+    }
+
     public static function boot(): void
     {
         if (self::$state !== 0) {
+            return;
+        }
+        if (\defined('SLEIPNIR') && self::sleipnirReason($_SERVER) === 'idle') {
             return;
         }
         self::$state = 2;
@@ -179,6 +216,9 @@ final class Engine
                 $dirs = $om->get(DirectoryList::class);
                 $sw = $dirs->getPath(DirectoryList::VAR_DIR) . '/' . self::DIR . '/';
                 $log = $dirs->getPath(DirectoryList::LOG) . '/' . self::LOG;
+                if (\defined('SLEIPNIR')) {
+                    clearstatcache();
+                }
                 if (!is_file($sw . self::ENABLED)) {
                     $why = 'switch';
                 } elseif (is_file($sw . self::TRIPPED)) {
